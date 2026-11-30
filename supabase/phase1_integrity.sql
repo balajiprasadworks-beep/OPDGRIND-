@@ -172,7 +172,7 @@ create index if not exists idx_encounter_events_encounter_id on public.encounter
 
 create or replace function public.chain_event()
 returns trigger language plpgsql security definer
-set search_path = public as $$
+set search_path = public, extensions as $$
 declare
   last_hash text;
   sealed    timestamptz;
@@ -229,7 +229,7 @@ create trigger trg_chain_event
 create or replace function public.verify_session_chain(sess uuid)
 returns table (event_id bigint, valid boolean, stored_hash text, expected_hash text)
 language plpgsql stable security definer
-set search_path = public as $$
+set search_path = public, extensions as $$
 declare
   rec      record;
   prev     text := repeat('0', 64);
