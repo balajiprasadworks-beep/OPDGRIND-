@@ -36,13 +36,25 @@ async function authHeaders() {
 
 // 404/401/403 all mean the same thing to whoever is looking at this screen:
 // the v2 tables or policies from phase1_integrity.sql are not in place yet.
-function restError(status, what) {
+function restError(status, what, detail) {
   const setup = status === 404 || status === 401 || status === 403
+  const extra = detail ? ' — ' + detail : ''
   const err = new Error(setup
-    ? 'v2 capture is not set up yet — run supabase/phase1_integrity.sql'
-    : what + ' (HTTP ' + status + ')')
+    ? 'v2 capture is not set up yet — run supabase/phase1_integrity.sql' + extra
+    : what + ' (HTTP ' + status + ')' + extra)
   err.setup = setup
   return err
+}
+
+// PostgREST puts the real reason (e.g. "function digest(text, unknown) does
+// not exist") in the body; surface it instead of a bare status code.
+async function failure(res, what) {
+  let detail = ''
+  try {
+    const b = await res.json()
+    detail = (b && (b.message || b.error || b.hint)) || ''
+  } catch (e) { /* no JSON body */ }
+  return restError(res.status, what, detail)
 }
 
 export function isConfigured() {
@@ -76,7 +88,7 @@ export async function currentSession() {
   const query = '?select=id,session_date,kind,sealed_at,soft_closed_at&session_date=eq.' + date + '&kind=eq.' + kind
 
   const existing = await fetch(cfg.url + '/rest/v1/sessions' + query, { headers })
-  if (!existing.ok) throw restError(existing.status, 'Could not read today’s session')
+  if (!existing.ok) throw await failure(existing, 'Could not read today’s session')
   const found = await existing.json()
   if (found[0]) return found[0]
 
@@ -91,7 +103,7 @@ export async function currentSession() {
     const rows = retry.ok ? await retry.json() : []
     if (rows[0]) return rows[0]
   }
-  throw restError(created.status, 'Could not open today’s session')
+  throw await failure(created, 'Could not open today’s session')
 }
 
 /* ── this clinician's own events, today ────────────────────────────────── */
@@ -101,7 +113,7 @@ export async function fetchOwnEvents(sessionId, actorId) {
   const headers = await authHeaders()
   const query = '?select=*&session_id=eq.' + sessionId + '&actor_id=eq.' + actorId + '&order=id.asc'
   const res = await fetch(cfg.url + '/rest/v1/encounter_events' + query, { headers })
-  if (!res.ok) throw restError(res.status, 'Could not read today’s events')
+  if (!res.ok) throw await failure(res, 'Could not read today’s events')
   return res.json()
 }
 
@@ -185,7 +197,7 @@ async function postEvent(session, fields) {
       headers: { ...headers, Prefer: 'return=representation' },
       body: JSON.stringify(body)
     })
-    if (!res.ok) throw restError(res.status, 'Could not save the event')
+    if (!res.ok) throw await failure(res, 'Could not save the event')
     return (await res.json())[0]
   } catch (err) {
     // A network failure here (not an HTTP error — fetch itself rejected)
@@ -221,7 +233,7 @@ export async function startEncounter({ session, actorId, opdNumber, caseType }) 
       created_by: actorId
     })
   })
-  if (!encRes.ok) throw restError(encRes.status, 'Could not open the encounter')
+  if (!encRes.ok) throw await failure(encRes, 'Could not open the encounter')
   const encounter = (await encRes.json())[0]
 
   const event = await postEvent(session, {
@@ -250,6 +262,6 @@ export async function syncOfflineQueue() {
       headers: { ...headers, Prefer: 'return=representation' },
       body: JSON.stringify(event)
     })
-    if (!res.ok) throw restError(res.status, 'Could not sync a queued event')
+    if (!res.ok) throw await failure(res, 'Could not sync a queued event')
   })
 }
